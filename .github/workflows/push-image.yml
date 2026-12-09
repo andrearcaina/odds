@@ -8,20 +8,47 @@ on:
 
 permissions:
     contents: read
-    packages: write
 
 env:
     IMAGE_NAME: ghcr.io/andrearcaina/odds
 
 jobs:
-    publish:
+    changes:
         if: >-
             github.event.workflow_run.conclusion == 'success' &&
             github.event.workflow_run.head_repository.full_name == github.repository &&
             (github.event.workflow_run.event == 'push' ||
              github.event.workflow_run.event == 'workflow_dispatch')
         runs-on: ubuntu-latest
+        outputs:
+            changed: ${{ steps.filter.outputs.changed }}
 
+        steps:
+            - name: Check out tested commit
+              uses: actions/checkout@v7
+              with:
+                  ref: ${{ github.event.workflow_run.head_sha }}
+                  fetch-depth: 2
+                  persist-credentials: false
+
+            - name: Check for image changes
+              id: filter
+              run: |
+                  changed_files="$(git diff-tree --root -m -r --no-commit-id --name-only HEAD -- \
+                      Dockerfile .dockerignore Makefile go.mod go.sum cmd/ internal/)"
+                  if [ -n "$changed_files" ]; then
+                      echo "changed=true" >> "$GITHUB_OUTPUT"
+                  else
+                      echo "changed=false" >> "$GITHUB_OUTPUT"
+                  fi
+
+    publish:
+        needs: changes
+        if: needs.changes.outputs.changed == 'true'
+        runs-on: ubuntu-latest
+        permissions:
+            contents: read
+            packages: write
         steps:
             - name: Check out tested commit
               uses: actions/checkout@v7
