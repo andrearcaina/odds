@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"fmt"
 	"html/template"
 	"net/http"
 	"strconv"
@@ -43,6 +44,7 @@ func (h *Handler) Routes() chi.Router {
 	})
 	router.Handle("/static/*", http.StripPrefix("/static/", http.FileServer(http.FS(staticAssets))))
 	router.Get("/api/odds", h.oddsJSON)
+	router.Get("/api/odds/stream", h.oddsStream)
 	router.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok\n"))
@@ -70,6 +72,38 @@ func (h *Handler) oddsJSON(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
 	_ = json.NewEncoder(w).Encode(h.odds.Snapshot())
+}
+
+func (h *Handler) oddsStream(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-store, no-transform")
+	w.Header().Set("X-Accel-Buffering", "no")
+	controller := http.NewResponseController(w)
+	heartbeat := time.NewTicker(15 * time.Second)
+	defer heartbeat.Stop()
+
+	for {
+		snapshot, changed := h.odds.Watch()
+		if err := controller.SetWriteDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			return
+		}
+		data, err := json.Marshal(snapshot)
+		if err != nil {
+			return
+		}
+		if _, err := fmt.Fprintf(w, "data: %s\n\n", data); err != nil {
+			return
+		}
+		if err := controller.Flush(); err != nil {
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-changed:
+		case <-heartbeat.C:
+		}
+	}
 }
 
 func securityHeaders(next http.Handler) http.Handler {

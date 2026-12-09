@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"syscall"
 	"time"
@@ -23,10 +25,25 @@ func main() {
 		os.Exit(1)
 	}
 
-	client := draftkings.NewClient(cfg.DraftKingsURL, cfg.RefreshInterval, cfg.HTTPTimeout, logger)
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	snapshotURL := cfg.DraftKingsURL
+	streamURL := os.Getenv("DRAFTKINGS_STREAM_URL")
+	if os.Getenv("ODDS_START_SIDECAR") == "1" {
+		go func() {
+			sidecar := exec.CommandContext(ctx, "node", "--experimental-strip-types", "sidecar/server.mts")
+			sidecar.Env = append(os.Environ(), "SIDECAR_HOST=127.0.0.1", "SIDECAR_PORT=8081")
+			sidecar.Stdout, sidecar.Stderr = os.Stdout, os.Stderr
+			if err := sidecar.Run(); ctx.Err() == nil {
+				logger.Error(ctx, "odds sidecar stopped", "error", err)
+				stop()
+			}
+		}()
+		snapshotURL = "http://127.0.0.1:8081/snapshot"
+		streamURL = "http://127.0.0.1:8081/stream"
+	}
+	client := draftkings.NewClient(snapshotURL, streamURL, cfg.RefreshInterval, cfg.HTTPTimeout, logger)
 
 	go client.Run(ctx)
 
@@ -34,6 +51,7 @@ func main() {
 		Addr:              cfg.Addr,
 		Handler:           web.NewHandler(client, logger, cfg.RefreshInterval).Routes(),
 		ReadHeaderTimeout: 5 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
 
 	go func() {

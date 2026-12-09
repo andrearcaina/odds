@@ -61,13 +61,13 @@ docker run --env-file .env -p 8080:8080 draftkings-odds
 
 DraftKings provides a full JSON snapshot of events, markets, and selections. The Go client joins these records by ID, keeps upcoming NFL games, and selects the main Moneyline, Spread, and Total markets. The normalized result is stored in memory and served through `/api/odds`.
 
-The data flow is:
-
-```plaintext
-DraftKings feed -> validate and normalize -> cache snapshot -> browser polls /api/odds every few seconds -> display in table
-```
-
-The server refreshes the feed on a timer, while the browser uses short polling to read the cached snapshot. All users read the same snapshot, so their requests do not create extra DraftKings requests. With one server instance, only its background loop polls DraftKings. Price changes include the previous value so the frontend can highlight movement.
+The Go client loads a snapshot and uses its NFL subscription metadata to
+subscribe over Gorilla WebSocket. It applies changes to the snapshot, resyncs
+roughly once a minute, and falls back to snapshot polling if the socket is
+unavailable. The browser receives the latest snapshot and changes through
+`/api/odds/stream` using server-sent events. All users share the same upstream
+connection. Price changes include the previous value so the frontend can
+highlight movement.
 
 Transient network errors, `429` responses, and `5xx` responses are retried. If refreshes fail, the last successful snapshot remains visible and is marked stale.
 
@@ -79,7 +79,10 @@ The frontend uses plain HTML, CSS, and Alpine.js. That keeps the page small whil
 
 ## How updated is the data
 
-With `REFRESH_INTERVAL=5`, the displayed odds are normally no more than about five seconds old, plus request time. I chose five seconds because it keeps the odds reasonably fresh without constantly requesting DraftKings, which means one server instance makes about twelve upstream requests per minute. The page shows the snapshot age and fetch duration, and marks the data stale after two missed polling intervals.
+In **Live updates** mode, Odds forwards changes as DraftKings sends them.
+`REFRESH_INTERVAL=5` controls the fallback polling cadence, about twelve
+requests per minute per server instance before retries. The browser shows
+**Polling** in that mode and **Stale data** when the feed fails.
 
 ## Hosting
 

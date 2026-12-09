@@ -7,6 +7,7 @@ type Snapshot struct {
 	FetchedAt       time.Time `json:"fetchedAt"`
 	FetchDurationMS int64     `json:"fetchDurationMs,omitempty"`
 	Stale           bool      `json:"stale"`
+	Live            bool      `json:"live"`
 	Error           string    `json:"error,omitempty"`
 	SourceStatus    int       `json:"sourceStatus,omitempty"`
 }
@@ -32,9 +33,10 @@ type Price struct {
 }
 
 type rawResponse struct {
-	Events     []rawEvent     `json:"events"`
-	Markets    []rawMarket    `json:"markets"`
-	Selections []rawSelection `json:"selections"`
+	Events               []rawEvent              `json:"events"`
+	Markets              []rawMarket             `json:"markets"`
+	Selections           []rawSelection          `json:"selections"`
+	SubscriptionPartials map[string]subscription `json:"subscriptionPartials"`
 }
 
 type rawEvent struct {
@@ -57,9 +59,11 @@ type rawMarket struct {
 	Name          string `json:"name"`
 	LeagueID      string `json:"leagueId"`
 	SubcategoryID string `json:"subcategoryId"`
+	Suspended     bool   `json:"isSuspended"`
 }
 
 type rawSelection struct {
+	ID          string   `json:"id"`
 	MarketID    string   `json:"marketId"`
 	Label       string   `json:"label"`
 	Points      *float64 `json:"points"`

@@ -1,0 +1,28 @@
+services:
+    odds:
+        build: .
+        environment:
+            DRAFTKINGS_URL: http://sidecar:8081/snapshot
+            DRAFTKINGS_STREAM_URL: http://sidecar:8081/stream
+            REFRESH_INTERVAL: "${REFRESH_INTERVAL:-5}"
+            HTTP_TIMEOUT: "${HTTP_TIMEOUT:-10}"
+        depends_on:
+            sidecar:
+                condition: service_healthy
+        ports:
+            - "${PORT:-8080}:8080"
+
+    sidecar:
+        build: ./sidecar
+        env_file:
+            - .env.example
+            - path: .env
+              required: false
+        environment:
+            SIDECAR_HOST: 0.0.0.0
+            SIDECAR_PORT: "8081"
+        healthcheck:
+            test: [CMD, node, -e, "fetch('http://127.0.0.1:8081/healthz').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
+            interval: 2s
+            timeout: 2s
+            retries: 5

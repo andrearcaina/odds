@@ -1,4 +1,4 @@
-.PHONY: build run test fmt fmt-check vet tidy check clean
+.PHONY: build run docker-run docker-logs docker-down docker-clean test fmt fmt-check vet tidy check clean
 .PHONY: precommit security-check gitleaks govulncheck gosec trivy-fs trivy-config
 
 build:
@@ -6,7 +6,19 @@ build:
 	go build -o bin/odds ./cmd/server
 
 run: build
-	./bin/odds
+	ODDS_START_SIDECAR=1 ./bin/odds
+
+docker-run:
+	docker compose up --build -d
+
+docker-logs:
+	docker compose logs -f
+
+docker-down:
+	docker compose down
+
+docker-clean:
+	docker compose down --volumes --remove-orphans
 
 test:
 	go test ./...

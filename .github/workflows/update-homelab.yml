@@ -1,0 +1,76 @@
+name: Update Homelab Odds Image Tag
+
+on:
+    workflow_call:
+        inputs:
+            image-tag:
+                required: true
+                type: string
+        secrets:
+            HOMELAB_REPO_TOKEN:
+                required: true
+
+permissions:
+    contents: read
+
+jobs:
+    update:
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: Check out homelab repository
+              uses: actions/checkout@v7
+              with:
+                  repository: andrearcaina/homelab
+                  ref: main
+                  path: homelab
+                  token: ${{ secrets.HOMELAB_REPO_TOKEN }}
+
+            - name: Update Odds and sidecar image tags
+              env:
+                  IMAGE_TAG: ${{ inputs.image-tag }}
+              run: |
+                  release=homelab/clusters/homelab/apps/odds/helmrelease.yaml
+                  python3 - "$release" <<'PY'
+                  import os
+                  import re
+                  import sys
+                  from pathlib import Path
+
+                  tag = os.environ["IMAGE_TAG"]
+                  if not re.fullmatch(r"[0-9a-f]{40}", tag):
+                      sys.exit("Expected a full commit SHA for the Odds image tag")
+
+                  release = Path(sys.argv[1])
+                  pattern = r'(^ +repository: ghcr\.io/andrearcaina/odds\n +tag: )[^\n]+'
+                  contents, count = re.subn(pattern, lambda match: f'{match[1]}"{tag}"',
+                                            release.read_text(), flags=re.MULTILINE)
+                  if count != 1:
+                      sys.exit("Expected exactly one Odds image tag in the HelmRelease")
+                  sidecar_pattern = r'(^        sidecar:\n            tag: )[^\n]+'
+                  contents, count = re.subn(sidecar_pattern, lambda match: f'{match[1]}"sidecar-{tag}"',
+                                            contents, flags=re.MULTILINE)
+                  if count == 0:
+                      if re.search(r"^        sidecar:", contents, flags=re.MULTILINE):
+                          sys.exit("Expected a tag in the existing Odds sidecar values")
+                      contents, count = re.subn(
+                          r"(^    values:\n)",
+                          lambda match: f'{match[1]}        sidecar:\n            tag: "sidecar-{tag}"\n\n',
+                          contents, flags=re.MULTILINE,
+                      )
+                  if count != 1:
+                      sys.exit("Expected exactly one set of Odds sidecar values")
+                  release.write_text(contents)
+                  PY
+
+            - name: Create homelab pull request
+              uses: peter-evans/create-pull-request@v8
+              with:
+                  token: ${{ secrets.HOMELAB_REPO_TOKEN }}
+                  path: homelab
+                  base: main
+                  branch: automation/update-odds-image
+                  commit-message: Update Odds and sidecar images
+                  title: Update Odds and sidecar images
+                  body: Pin the Go app and the Node sidecar to the successful Odds build.
+                  delete-branch: true

@@ -10,10 +10,11 @@ import (
 )
 
 type Client struct {
-	url      string
-	interval time.Duration
-	client   *resty.Client
-	logger   *logger.Logger
+	url       string
+	streamURL string
+	interval  time.Duration
+	client    *resty.Client
+	logger    *logger.Logger
 
 	cache *snapshotCache
 }
@@ -25,28 +26,38 @@ var retryDelays = []time.Duration{
 	500 * time.Millisecond,
 }
 
-func NewClient(url string, interval, timeout time.Duration, logger *logger.Logger) *Client {
+func NewClient(url, streamURL string, interval, timeout time.Duration, logger *logger.Logger) *Client {
 	return &Client{
-		url:      url,
-		interval: interval,
-		client:   resty.New().SetTimeout(timeout),
-		logger:   logger,
-		cache:    newSnapshotCache(),
+		url:       url,
+		streamURL: streamURL,
+		interval:  interval,
+		client:    resty.New().SetTimeout(timeout),
+		logger:    logger,
+		cache:     newSnapshotCache(),
 	}
 }
 
 func (c *Client) Run(ctx context.Context) {
-	c.refresh(ctx)
-
-	ticker := time.NewTicker(c.interval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
+	var nextSocketAttempt time.Time
+	for ctx.Err() == nil {
+		payload, ok := c.refreshUpstream(ctx)
+		if ok && c.streamURL != "" && time.Now().After(nextSocketAttempt) {
+			sub, ok := payload.eventsSubscription()
+			if ok {
+				err := c.stream(ctx, payload, sub)
+				c.cache.stopStreaming()
+				if ctx.Err() != nil {
+					return
+				}
+				if err == nil {
+					continue
+				}
+				c.logger.Warn(ctx, "DraftKings stream unavailable", "error", err)
+				nextSocketAttempt = time.Now().Add(30 * time.Second)
+			}
+		}
+		if !waitBeforeRetry(ctx, c.interval) {
 			return
-		case <-ticker.C:
-			c.refresh(ctx)
 		}
 	}
 }
@@ -55,11 +66,15 @@ func (c *Client) Snapshot() Snapshot {
 	return c.cache.Snapshot()
 }
 
+func (c *Client) Watch() (Snapshot, <-chan struct{}) {
+	return c.cache.watch()
+}
+
 func (c *Client) refresh(ctx context.Context) {
 	c.refreshUpstream(ctx)
 }
 
-func (c *Client) refreshUpstream(ctx context.Context) {
+func (c *Client) refreshUpstream(ctx context.Context) (rawResponse, bool) {
 	startedAt := time.Now()
 	var payload rawResponse
 	var response *resty.Response
@@ -84,40 +99,37 @@ func (c *Client) refreshUpstream(ctx context.Context) {
 
 		c.logger.Warn(ctx, "odds refresh retrying", "attempt", attempt+1, "max_attempts", maxAttempts)
 		if !waitBeforeRetry(ctx, retryDelays[attempt-1]) {
-			return
+			return rawResponse{}, false
 		}
 	}
 
 	if err != nil {
 		c.fail(0, err)
-		return
+		return rawResponse{}, false
 	}
 
 	if response.StatusCode() < 200 || response.StatusCode() >= 300 {
 		c.fail(response.StatusCode(), fmt.Errorf("DraftKings feed unavailable (HTTP %d)", response.StatusCode()))
-		return
+		return rawResponse{}, false
 	}
 
 	games, err := normalize(payload)
 	if err != nil {
 		c.fail(response.StatusCode(), err)
-		return
+		return rawResponse{}, false
 	}
 
 	fetchDuration := time.Since(startedAt)
 	c.cache.Store(games, response.StatusCode(), fetchDuration)
 	c.logger.Info(ctx, "odds refreshed", "games", len(games), "fetch_duration_ms", fetchDuration.Milliseconds())
+	return payload, true
 }
 
 func shouldRetry(response *resty.Response, err error) bool {
-	if err != nil {
-		return true
+	if response != nil && response.StatusCode() != 0 {
+		return retryableStatus(response.StatusCode())
 	}
-	if response == nil {
-		return false
-	}
-
-	return retryableStatus(response.StatusCode())
+	return err != nil
 }
 
 func retryableStatus(status int) bool {
@@ -145,7 +157,7 @@ func normalize(payload rawResponse) ([]Game, error) {
 	marketByID := make(map[string]rawMarket, len(payload.Markets))
 
 	for _, market := range payload.Markets {
-		if market.LeagueID == "88808" && market.SubcategoryID == "4518" && isMainMarket(market.Name) {
+		if market.LeagueID == "88808" && market.SubcategoryID == "4518" && isMainMarket(market.Name) && !market.Suspended {
 			marketByID[market.ID] = market
 		}
 	}

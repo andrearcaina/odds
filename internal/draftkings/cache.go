@@ -8,10 +8,12 @@ import (
 type snapshotCache struct {
 	mu       sync.RWMutex
 	snapshot Snapshot
+	changed  chan struct{}
 }
 
 func newSnapshotCache() *snapshotCache {
 	return &snapshotCache{
+		changed: make(chan struct{}),
 		snapshot: Snapshot{
 			Games: []Game{},
 			Stale: true,
@@ -21,16 +23,25 @@ func newSnapshotCache() *snapshotCache {
 }
 
 func (c *snapshotCache) Snapshot() Snapshot {
+	snapshot, _ := c.watch()
+	return snapshot
+}
+
+func (c *snapshotCache) watch() (Snapshot, <-chan struct{}) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
 	copy := c.snapshot
 	copy.Games = cloneGames(c.snapshot.Games)
 
-	return copy
+	return copy, c.changed
 }
 
 func (c *snapshotCache) Store(games []Game, sourceStatus int, fetchDuration time.Duration) {
+	c.store(games, sourceStatus, fetchDuration, false)
+}
+
+func (c *snapshotCache) store(games []Game, sourceStatus int, fetchDuration time.Duration, live bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -41,7 +52,9 @@ func (c *snapshotCache) Store(games []Game, sourceStatus int, fetchDuration time
 		FetchedAt:       time.Now().UTC(),
 		FetchDurationMS: fetchDuration.Milliseconds(),
 		SourceStatus:    sourceStatus,
+		Live:            live,
 	}
+	c.notify()
 }
 
 func (c *snapshotCache) MarkStale(status int, err error) {
@@ -51,6 +64,29 @@ func (c *snapshotCache) MarkStale(status int, err error) {
 	c.snapshot.Stale = true
 	c.snapshot.Error = err.Error()
 	c.snapshot.SourceStatus = status
+	c.snapshot.Live = false
+	c.notify()
+}
+
+func (c *snapshotCache) notify() {
+	close(c.changed)
+	c.changed = make(chan struct{})
+}
+
+func (c *snapshotCache) stopStreaming() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.snapshot.Live {
+		c.snapshot.Live = false
+		c.notify()
+	}
+}
+
+func (c *snapshotCache) startStreaming() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.snapshot.Live = true
+	c.notify()
 }
 
 func annotateChanges(previous, current []Game) {

@@ -32,7 +32,7 @@
                 <span
                     class="pill"
                     :class="isStale() ? 'stale' : 'ok'"
-                    x-text="isStale() ? 'Stale data' : 'Live snapshot'"
+                    x-text="isStale() ? 'Stale data' : (data.live ? 'Live updates' : 'Polling')"
                     >Stale data</span
                 >
                 <span

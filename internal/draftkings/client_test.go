@@ -48,7 +48,7 @@ func TestClientPreservesSnapshotAfterUpstreamFailure(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := NewClient(server.URL, time.Second, time.Second, logger.New())
+	client := NewClient(server.URL, "", time.Second, time.Second, logger.New())
 	client.refresh(t.Context())
 
 	initial := client.Snapshot()

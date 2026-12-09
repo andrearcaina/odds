@@ -5,3 +5,6 @@ bin
 coverage.out
 *.test
 *.out
+
+sidecar/
+compose.yaml

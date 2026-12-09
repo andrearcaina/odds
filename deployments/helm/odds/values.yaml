@@ -2,6 +2,9 @@ image:
     repository: ghcr.io/andrearcaina/odds
     tag: latest
 
+sidecar:
+    tag: ""
+
 ingress:
     host: odds.andrearcaina.ca
 

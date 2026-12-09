@@ -1,62 +1,34 @@
 window.oddsApp = function () {
     return {
         loading: false,
-        timer: null,
         clockTimer: null,
+        stream: null,
         now: Date.now(),
         data: { games: [], stale: true, error: "" },
 
         init() {
-            this.load();
-            this.clockTimer = setInterval(() => (this.now = Date.now()), 1000);
-            document.addEventListener("visibilitychange", () =>
-                this.refreshWhenVisible(),
-            );
-            window.addEventListener("focus", () => this.refreshWhenVisible());
-        },
-
-        refreshWhenVisible() {
-            if (document.hidden) return;
-
-            clearTimeout(this.timer);
-            this.load();
-        },
-
-        scheduleNextLoad() {
-            const interval = Number(document.body.dataset.refreshIntervalMs);
-            // Keep failed and stale snapshots on the same polling cadence. A
-            // missing timestamp must not turn into a one-second retry loop.
-            const delay = Math.max(interval, 1000);
-
-            clearTimeout(this.timer);
-            this.timer = setTimeout(() => this.load(), delay);
-        },
-
-        async load() {
-            if (this.loading) return;
-
             this.loading = true;
-
-            try {
-                const response = await fetch("/api/odds", {
-                    cache: "no-store",
-                });
-
-                if (!response.ok) {
-                    throw new Error("App API returned HTTP " + response.status);
-                }
-
-                this.data = await response.json();
-            } catch (error) {
+            const stream = new EventSource("/api/odds/stream");
+            this.stream = stream;
+            stream.onmessage = (event) => {
+                this.data = JSON.parse(event.data);
+                this.loading = false;
+            };
+            stream.onerror = () => {
+                this.loading = false;
                 this.data = {
                     ...this.data,
+                    live: false,
                     stale: true,
-                    error: "Unable to reach the app API",
+                    error: "Reconnecting to the app",
                 };
-            } finally {
-                this.loading = false;
-                this.scheduleNextLoad();
-            }
+            };
+            this.clockTimer = setInterval(() => (this.now = Date.now()), 1000);
+        },
+
+        destroy() {
+            this.stream?.close();
+            clearInterval(this.clockTimer);
         },
 
         formatTime(value) {
@@ -105,6 +77,7 @@ window.oddsApp = function () {
 
         isStale() {
             if (this.data.stale || !this.hasSnapshot()) return true;
+            if (this.data.live) return false;
 
             const interval = Number(document.body.dataset.refreshIntervalMs);
             const age = this.now - new Date(this.data.fetchedAt).getTime();

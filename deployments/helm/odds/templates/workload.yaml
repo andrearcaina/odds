@@ -35,7 +35,13 @@ spec:
                       - name: http
                         containerPort: 8080
                   env:
-                      {{- range $name, $value := .Values.env }}
+                      {{- $env := .Values.env }}
+                      {{- if .Values.sidecar.tag }}
+                      {{- $env = mergeOverwrite (dict) .Values.env (dict
+                          "DRAFTKINGS_URL" "http://127.0.0.1:8081/snapshot"
+                          "DRAFTKINGS_STREAM_URL" "http://127.0.0.1:8081/stream") }}
+                      {{- end }}
+                      {{- range $name, $value := $env }}
                       - name: {{ $name }}
                         value: {{ $value | quote }}
                       {{- end }}
@@ -54,6 +60,37 @@ spec:
                       limits:
                           cpu: 250m
                           memory: 128Mi
+                {{- if .Values.sidecar.tag }}
+                - name: sidecar
+                  image: {{ printf "%s:%s" .Values.image.repository .Values.sidecar.tag | quote }}
+                  securityContext:
+                      allowPrivilegeEscalation: false
+                      readOnlyRootFilesystem: true
+                      capabilities:
+                          drop: [ALL]
+                  env:
+                      - name: SIDECAR_HOST
+                        value: "127.0.0.1"
+                      - name: DRAFTKINGS_URL
+                        value: {{ .Values.env.DRAFTKINGS_URL | quote }}
+                      - name: HTTP_TIMEOUT
+                        value: {{ .Values.env.HTTP_TIMEOUT | quote }}
+                  readinessProbe:
+                      exec:
+                          command:
+                              - node
+                              - -e
+                              - 'fetch("http://127.0.0.1:8081/healthz").then(response => { if (!response.ok) process.exit(1) }).catch(() => process.exit(1))'
+                      timeoutSeconds: 2
+                      periodSeconds: 15
+                  resources:
+                      requests:
+                          cpu: 25m
+                          memory: 48Mi
+                      limits:
+                          cpu: 250m
+                          memory: 128Mi
+                {{- end }}
 ---
 apiVersion: v1
 kind: Service

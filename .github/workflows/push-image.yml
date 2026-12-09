@@ -33,10 +33,12 @@ jobs:
 
             - name: Check for image changes
               id: filter
+              env:
+                  CI_EVENT: ${{ github.event.workflow_run.event }}
               run: |
                   changed_files="$(git diff-tree --root -m -r --no-commit-id --name-only HEAD -- \
-                      Dockerfile .dockerignore Makefile go.mod go.sum cmd/ internal/)"
-                  if [ -n "$changed_files" ]; then
+                      Dockerfile .dockerignore Makefile go.mod go.sum cmd/ internal/ sidecar/)"
+                  if [ -n "$changed_files" ] || [ "$CI_EVENT" = workflow_dispatch ]; then
                       echo "changed=true" >> "$GITHUB_OUTPUT"
                   else
                       echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -76,3 +78,22 @@ jobs:
                       ${{ env.IMAGE_NAME }}:latest
                   cache-from: type=gha
                   cache-to: type=gha,mode=max
+
+            - name: Build and push sidecar image
+              uses: docker/build-push-action@v7
+              with:
+                  context: ./sidecar
+                  push: true
+                  tags: |
+                      ${{ env.IMAGE_NAME }}:sidecar-${{ github.event.workflow_run.head_sha }}
+                      ${{ env.IMAGE_NAME }}:sidecar-latest
+                  cache-from: type=gha,scope=sidecar
+                  cache-to: type=gha,scope=sidecar,mode=max
+
+    update-homelab:
+        needs: publish
+        uses: ./.github/workflows/update-homelab.yml
+        with:
+            image-tag: ${{ github.event.workflow_run.head_sha }}
+        secrets:
+            HOMELAB_REPO_TOKEN: ${{ secrets.HOMELAB_REPO_TOKEN }}
