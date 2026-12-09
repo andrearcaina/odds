@@ -61,7 +61,9 @@ func (h *Handler) index(w http.ResponseWriter, r *http.Request) {
 
 	page := strings.Replace(indexHTML, "__REFRESH_INTERVAL_MS__", strconv.FormatInt(h.refreshInterval.Milliseconds(), 10), 1)
 	page = strings.Replace(page, "__APP_JS__", string(indexJS), 1)
-	template.Must(template.New("index").Parse(page)).Execute(w, nil)
+	if err := template.Must(template.New("index").Parse(page)).Execute(w, nil); err != nil {
+		h.logger.Error(r.Context(), "render index", "error", err)
+	}
 }
 
 func (h *Handler) oddsJSON(w http.ResponseWriter, r *http.Request) {

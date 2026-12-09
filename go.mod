@@ -1,6 +1,6 @@
 module github.com/andrearcaina/draftkings-odds
 
-go 1.25.0
+go 1.27.4
 
 require (
 	github.com/go-chi/chi/v5 v5.2.5
@@ -8,4 +8,4 @@ require (
 	resty.dev/v3 v3.0.0-rc.4
 )
 
-require golang.org/x/net v0.43.0 // indirect
+require golang.org/x/net v0.62.0 // indirect

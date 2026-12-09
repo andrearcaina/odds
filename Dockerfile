@@ -1,4 +1,4 @@
-FROM golang:1.25 AS build
+FROM golang:1.27.4 AS build
 
 WORKDIR /src
 
@@ -17,4 +17,5 @@ LABEL org.opencontainers.image.title="DraftKings NFL odds"
 ENV PORT=8080
 EXPOSE 8080
 
+USER 65532:65532
 ENTRYPOINT ["/odds"]
